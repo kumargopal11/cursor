@@ -1,0 +1,288 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// Roles
+enum UserRole {
+  JOURNALIST
+  PR
+}
+
+// Pitch types
+enum PitchType {
+  PRESS_RELEASE
+  EXCLUSIVE
+  INTERVIEW_REQUEST
+  AUTHORED_ARTICLE_REQUEST
+}
+
+// Basic user record with role
+model User {
+  id            String   @id @default(cuid())
+  email         String   @unique
+  name          String?
+  role          UserRole
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  journalist    JournalistProfile?
+  pr            PRProfile?
+
+  // relationships
+  sentPitches   Pitch[]        @relation("PitchSender")
+  receivedPitches PitchRecipient[]
+  messages      Message[]
+  threads       ThreadParticipant[]
+  blocks        Block[]        @relation("BlockerRelation")
+  blockedBy     Block[]        @relation("BlockedRelation")
+  complaintsReported Complaint[] @relation("ComplaintReporter")
+  complaintsAgainst  Complaint[] @relation("ComplaintAgainst")
+  callForInputsPosted CallForInput[]
+  callTargets        CallTarget[]
+  sessions           Session[]
+}
+
+// Journalist profile
+model JournalistProfile {
+  id            String   @id @default(cuid())
+  userId        String   @unique
+  user          User     @relation(fields: [userId], references: [id])
+  publication   String?
+  // beats moved to JournalistBeat
+  geography     String?
+  // recent work moved to JournalistWork
+  verified      Boolean  @default(false)
+  seniority     String?
+
+  beats         JournalistBeat[]
+  works         JournalistWork[]
+}
+
+// PR profile (individual) + agency/brand association
+model PRProfile {
+  id            String   @id @default(cuid())
+  userId        String   @unique
+  user          User     @relation(fields: [userId], references: [id])
+  agency        String?
+  // brands moved to PRBrand
+  verified      Boolean  @default(false)
+  tier          String   @default("free")
+  sector        String?
+  spokespersonAvailable Boolean @default(false)
+
+  brands        PRBrand[]
+}
+
+// Pitch core entity
+model Pitch {
+  id            String    @id @default(cuid())
+  senderId      String
+  sender        User      @relation("PitchSender", fields: [senderId], references: [id])
+  type          PitchType
+  title         String
+  summary       String
+  embargoUntil  DateTime?
+  contentUrl    String?
+  aiSummary     String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  // exclusives: restrict via recipients table max 1 recipient when type=EXCLUSIVE
+  recipients    PitchRecipient[]
+  thread        Thread?   @relation("PitchThread")
+  attachments   PitchAttachment[]
+  tags          PitchTag[]
+}
+
+// Junction between Pitch and recipient Users with metadata
+model PitchRecipient {
+  id           String   @id @default(cuid())
+  pitchId      String
+  recipientId  String
+  status       String   @default("sent") // sent, saved, starred, accepted, declined
+  starredAt    DateTime?
+  savedAt      DateTime?
+  createdAt    DateTime  @default(now())
+
+  pitch        Pitch    @relation(fields: [pitchId], references: [id])
+  recipient    User     @relation(fields: [recipientId], references: [id])
+
+  @@unique([pitchId, recipientId])
+}
+
+// Thread for LinkedIn-style messages around a pitch
+model Thread {
+  id           String   @id @default(cuid())
+  pitchId      String?  @unique
+  createdAt    DateTime @default(now())
+
+  pitch        Pitch?   @relation("PitchThread", fields: [pitchId], references: [id])
+  messages     Message[]
+  participants ThreadParticipant[]
+}
+
+model ThreadParticipant {
+  id        String @id @default(cuid())
+  threadId  String
+  userId    String
+  role      String // sender, recipient
+
+  thread    Thread @relation(fields: [threadId], references: [id])
+  user      User   @relation(fields: [userId], references: [id])
+
+  @@unique([threadId, userId])
+}
+
+model Message {
+  id         String   @id @default(cuid())
+  threadId   String
+  senderId   String
+  content    String
+  audioUrl   String?
+  createdAt  DateTime @default(now())
+
+  thread     Thread   @relation(fields: [threadId], references: [id])
+  sender     User     @relation(fields: [senderId], references: [id])
+}
+
+// Call-for-Inputs posted by journalists targeting selected PRs
+model CallForInput {
+  id           String   @id @default(cuid())
+  journalistId String
+  title        String
+  details      String
+  deadline     DateTime?
+  createdAt    DateTime @default(now())
+
+  journalist   User     @relation(fields: [journalistId], references: [id])
+  targets      CallTarget[]
+  tags         CallTag[]
+}
+
+model CallTarget {
+  id        String  @id @default(cuid())
+  callId    String
+  prUserId  String
+  status    String  @default("invited") // invited, responded, declined
+  createdAt DateTime @default(now())
+
+  call      CallForInput @relation(fields: [callId], references: [id])
+  prUser    User         @relation(fields: [prUserId], references: [id])
+
+  @@unique([callId, prUserId])
+}
+
+// Privacy & Moderation
+model Block {
+  id         String   @id @default(cuid())
+  blockerId  String
+  blockedId  String
+  reason     String?
+  createdAt  DateTime @default(now())
+
+  blocker    User     @relation("BlockerRelation", fields: [blockerId], references: [id])
+  blocked    User     @relation("BlockedRelation", fields: [blockedId], references: [id])
+
+  @@unique([blockerId, blockedId])
+}
+
+model Complaint {
+  id         String   @id @default(cuid())
+  reporterId String
+  againstId  String
+  category   String
+  description String
+  createdAt  DateTime @default(now())
+
+  reporter   User     @relation("ComplaintReporter", fields: [reporterId], references: [id])
+  against    User     @relation("ComplaintAgainst", fields: [againstId], references: [id])
+}
+
+model Session {
+  id         String   @id @default(cuid())
+  userId     String
+  token      String   @unique
+  expiresAt  DateTime
+  createdAt  DateTime @default(now())
+
+  user       User     @relation(fields: [userId], references: [id])
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+model OtpChallenge {
+  id         String   @id @default(cuid())
+  email      String
+  role       UserRole
+  code       String
+  expiresAt  DateTime
+  consumedAt DateTime?
+  createdAt  DateTime @default(now())
+
+  @@index([email])
+}
+
+// Join tables / simple entities for arrays
+model JournalistBeat {
+  id           String @id @default(cuid())
+  profileId    String
+  beat         String
+
+  profile      JournalistProfile @relation(fields: [profileId], references: [id])
+  @@index([profileId])
+}
+
+model JournalistWork {
+  id           String @id @default(cuid())
+  profileId    String
+  url          String
+
+  profile      JournalistProfile @relation(fields: [profileId], references: [id])
+  @@index([profileId])
+}
+
+model PRBrand {
+  id        String @id @default(cuid())
+  profileId String
+  brand     String
+
+  profile   PRProfile @relation(fields: [profileId], references: [id])
+  @@index([profileId])
+}
+
+model PitchAttachment {
+  id       String @id @default(cuid())
+  pitchId  String
+  url      String
+  type     String?
+
+  pitch    Pitch  @relation(fields: [pitchId], references: [id])
+  @@index([pitchId])
+}
+
+model PitchTag {
+  id       String @id @default(cuid())
+  pitchId  String
+  tag      String
+
+  pitch    Pitch  @relation(fields: [pitchId], references: [id])
+  @@unique([pitchId, tag])
+}
+
+model CallTag {
+  id       String @id @default(cuid())
+  callId   String
+  tag      String
+
+  call     CallForInput @relation(fields: [callId], references: [id])
+  @@unique([callId, tag])
+}
